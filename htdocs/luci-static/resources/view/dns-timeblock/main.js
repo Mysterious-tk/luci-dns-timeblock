@@ -2,7 +2,10 @@
 'require form';
 'require rpc';
 'require ui';
+'require uci';
 'require view';
+
+const ALL_WEEKDAYS = [ '1', '2', '3', '4', '5', '6', '7' ];
 
 const callStatus = rpc.declare({
 	object: 'luci.dns-timeblock',
@@ -31,6 +34,17 @@ function validateTime(sectionId, value) {
 		return _('Use the 24-hour HH:MM format.');
 
 	return true;
+}
+
+function normalizeWeekdays(value) {
+	const values = Array.isArray(value)
+		? value
+		: String(value || '').trim().split(/\s+/);
+
+	return values
+		.map(String)
+		.filter((weekday, index, weekdays) =>
+			ALL_WEEKDAYS.includes(weekday) && weekdays.indexOf(weekday) === index);
 }
 
 function normalizeDomain(value) {
@@ -234,9 +248,24 @@ return view.extend({
 		o.value('5', _('Friday'));
 		o.value('6', _('Saturday'));
 		o.value('7', _('Sunday'));
-		o.default = '1 2 3 4 5 6 7';
+		o.default = ALL_WEEKDAYS.slice();
 		o.rmempty = false;
 		o.modalonly = true;
+		// GridSection renders modal-only options in a cloned Map. Read the
+		// canonical UCI cache explicitly so a missing value in the clone cannot
+		// make the widget display its all-days default over the saved selection.
+		o.cfgvalue = function(sectionId) {
+			const value = uci.get('dns-timeblock', sectionId, 'weekdays');
+			return value == null ? this.default.slice() : normalizeWeekdays(value);
+		};
+		o.write = function(sectionId, value) {
+			return this.map.data.set(
+				this.map.config,
+				sectionId,
+				this.option,
+				normalizeWeekdays(value)
+			);
+		};
 		o.validate = function(sectionId, value) {
 			if (!value || (Array.isArray(value) && value.length === 0))
 				return _('Select at least one valid weekday.');

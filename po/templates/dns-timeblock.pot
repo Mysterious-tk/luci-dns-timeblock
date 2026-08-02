@@ -1,0 +1,184 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Project-Id-Version: luci-dns-timeblock\n"
+
+msgid "DNS Time Block"
+msgstr ""
+
+msgid "Schedule global dnsmasq domain blocking by weekday and time. Rules affect every device that uses this router for DNS."
+msgstr ""
+
+msgid "General settings"
+msgstr ""
+
+msgid "Enable DNS Time Block"
+msgstr ""
+
+msgid "Blocking rules"
+msgstr ""
+
+msgid "Add blocking rule"
+msgstr ""
+
+msgid "Enabled"
+msgstr ""
+
+msgid "Name"
+msgstr ""
+
+msgid "Schedule"
+msgstr ""
+
+msgid "Time range"
+msgstr ""
+
+msgid "All day"
+msgstr ""
+
+msgid "Weekdays"
+msgstr ""
+
+msgid "Monday"
+msgstr ""
+
+msgid "Tuesday"
+msgstr ""
+
+msgid "Wednesday"
+msgstr ""
+
+msgid "Thursday"
+msgstr ""
+
+msgid "Friday"
+msgstr ""
+
+msgid "Saturday"
+msgstr ""
+
+msgid "Sunday"
+msgstr ""
+
+msgid "Start time"
+msgstr ""
+
+msgid "End time"
+msgstr ""
+
+msgid "Domains"
+msgstr ""
+
+msgid "Status"
+msgstr ""
+
+msgid "Block now"
+msgstr ""
+
+msgid "Allow now"
+msgstr ""
+
+msgid "Automatic"
+msgstr ""
+
+msgid "Runtime status"
+msgstr ""
+
+msgid "Recent events"
+msgstr ""
+
+msgid "About"
+msgstr ""
+
+msgid "For an overnight range, the early-morning portion belongs to the selected start day."
+msgstr ""
+
+msgid "One domain per entry. A parent domain also blocks all of its subdomains. URLs and IP addresses are not accepted."
+msgstr ""
+
+msgid "Health"
+msgstr ""
+
+msgid "Healthy"
+msgstr ""
+
+msgid "Attention required"
+msgstr ""
+
+msgid "Current state"
+msgstr ""
+
+msgid "Blocking"
+msgstr ""
+
+msgid "Allowed"
+msgstr ""
+
+msgid "Idle"
+msgstr ""
+
+msgid "Disabled"
+msgstr ""
+
+msgid "Active domains"
+msgstr ""
+
+msgid "Last applied"
+msgstr ""
+
+msgid "Never"
+msgstr ""
+
+msgid "Last error: %s"
+msgstr ""
+
+msgid "Unknown"
+msgstr ""
+
+msgid "Invalid"
+msgstr ""
+
+msgid "Manual"
+msgstr ""
+
+msgid "Use the 24-hour HH:MM format."
+msgstr ""
+
+msgid "Enter a domain such as example.com or *.example.com."
+msgstr ""
+
+msgid "Select at least one valid weekday."
+msgstr ""
+
+msgid "Start and end times must differ; use all-day mode for a full day."
+msgstr ""
+
+msgid "The schedule type is invalid."
+msgstr ""
+
+msgid "The schedule is invalid."
+msgstr ""
+
+msgid "Add at least one domain."
+msgstr ""
+
+msgid "One or more domains are invalid."
+msgstr ""
+
+msgid "The operation failed: %s"
+msgstr ""
+
+msgid "Unknown error"
+msgstr ""
+
+msgid "The runtime state was updated."
+msgstr ""
+
+msgid "No events have been recorded yet."
+msgstr ""
+
+msgid "Project homepage"
+msgstr ""
+
+msgid "Configuration was saved, but applying it failed: %s"
+msgstr ""

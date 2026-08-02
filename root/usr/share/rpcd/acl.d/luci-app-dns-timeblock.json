@@ -1,0 +1,17 @@
+{
+	"luci-app-dns-timeblock": {
+		"description": "Grant access to DNS Time Block configuration and runtime controls",
+		"read": {
+			"ubus": {
+				"luci.dns-timeblock": [ "events", "status" ]
+			},
+			"uci": [ "dns-timeblock" ]
+		},
+		"write": {
+			"ubus": {
+				"luci.dns-timeblock": [ "apply", "set_override" ]
+			},
+			"uci": [ "dns-timeblock" ]
+		}
+	}
+}

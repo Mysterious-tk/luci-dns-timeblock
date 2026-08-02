@@ -1,0 +1,13 @@
+{
+	"admin/services/dns-timeblock": {
+		"title": "DNS Time Block",
+		"order": 80,
+		"action": {
+			"type": "view",
+			"path": "dns-timeblock/main"
+		},
+		"depends": {
+			"acl": [ "luci-app-dns-timeblock" ]
+		}
+	}
+}

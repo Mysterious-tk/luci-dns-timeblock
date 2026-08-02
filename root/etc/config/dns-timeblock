@@ -1,0 +1,11 @@
+config global 'global'
+	option enabled '1'
+
+config rule
+	option name 'Playhop'
+	option enabled '0'
+	option schedule_type 'timed'
+	option weekdays '1 2 3 4 5'
+	option start_time '20:00'
+	option end_time '08:00'
+	list domain 'playhop.com'

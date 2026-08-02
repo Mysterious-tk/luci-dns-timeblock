@@ -1,0 +1,190 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: luci-dns-timeblock\n"
+"PO-Revision-Date: 2026-08-02 23:10+0800\n"
+"Last-Translator: toktc tk <yc0576@gmail.com>\n"
+"Language-Team: Chinese (Simplified)\n"
+"Language: zh_CN\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "DNS Time Block"
+msgstr "DNS 定时屏蔽"
+
+msgid "Schedule global dnsmasq domain blocking by weekday and time. Rules affect every device that uses this router for DNS."
+msgstr "按照星期和时间段全局启停 dnsmasq 域名屏蔽。规则会影响所有使用本路由器 DNS 的设备。"
+
+msgid "General settings"
+msgstr "常规设置"
+
+msgid "Enable DNS Time Block"
+msgstr "启用 DNS 定时屏蔽"
+
+msgid "Blocking rules"
+msgstr "屏蔽规则"
+
+msgid "Add blocking rule"
+msgstr "添加屏蔽规则"
+
+msgid "Enabled"
+msgstr "启用"
+
+msgid "Name"
+msgstr "名称"
+
+msgid "Schedule"
+msgstr "计划类型"
+
+msgid "Time range"
+msgstr "指定时段"
+
+msgid "All day"
+msgstr "全天"
+
+msgid "Weekdays"
+msgstr "星期"
+
+msgid "Monday"
+msgstr "星期一"
+
+msgid "Tuesday"
+msgstr "星期二"
+
+msgid "Wednesday"
+msgstr "星期三"
+
+msgid "Thursday"
+msgstr "星期四"
+
+msgid "Friday"
+msgstr "星期五"
+
+msgid "Saturday"
+msgstr "星期六"
+
+msgid "Sunday"
+msgstr "星期日"
+
+msgid "Start time"
+msgstr "开始时间"
+
+msgid "End time"
+msgstr "结束时间"
+
+msgid "For an overnight range, the early-morning portion belongs to the selected start day."
+msgstr "跨午夜时，次日凌晨部分归属于所选择的开始日。"
+
+msgid "Domains"
+msgstr "域名"
+
+msgid "One domain per entry. A parent domain also blocks all of its subdomains. URLs and IP addresses are not accepted."
+msgstr "每项填写一个域名。父域名会同时屏蔽所有子域名，不接受 URL 或 IP 地址。"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Block now"
+msgstr "立即屏蔽"
+
+msgid "Allow now"
+msgstr "立即放行"
+
+msgid "Automatic"
+msgstr "恢复自动"
+
+msgid "Runtime status"
+msgstr "运行状态"
+
+msgid "Health"
+msgstr "健康状态"
+
+msgid "Healthy"
+msgstr "正常"
+
+msgid "Attention required"
+msgstr "需要处理"
+
+msgid "Current state"
+msgstr "当前状态"
+
+msgid "Blocking"
+msgstr "正在屏蔽"
+
+msgid "Allowed"
+msgstr "已放行"
+
+msgid "Idle"
+msgstr "空闲"
+
+msgid "Disabled"
+msgstr "已停用"
+
+msgid "Active domains"
+msgstr "生效域名数"
+
+msgid "Last applied"
+msgstr "最近应用"
+
+msgid "Never"
+msgstr "从未"
+
+msgid "Last error: %s"
+msgstr "最近错误：%s"
+
+msgid "Unknown"
+msgstr "未知"
+
+msgid "Invalid"
+msgstr "无效"
+
+msgid "Manual"
+msgstr "手动"
+
+msgid "Use the 24-hour HH:MM format."
+msgstr "请使用 24 小时制 HH:MM 格式。"
+
+msgid "Enter a domain such as example.com or *.example.com."
+msgstr "请输入 example.com 或 *.example.com 形式的域名。"
+
+msgid "Select at least one valid weekday."
+msgstr "请至少选择一个有效星期。"
+
+msgid "Start and end times must differ; use all-day mode for a full day."
+msgstr "开始和结束时间不能相同；全天屏蔽请使用全天模式。"
+
+msgid "The schedule type is invalid."
+msgstr "计划类型无效。"
+
+msgid "The schedule is invalid."
+msgstr "计划设置无效。"
+
+msgid "Add at least one domain."
+msgstr "请至少添加一个域名。"
+
+msgid "One or more domains are invalid."
+msgstr "一个或多个域名无效。"
+
+msgid "The operation failed: %s"
+msgstr "操作失败：%s"
+
+msgid "Unknown error"
+msgstr "未知错误"
+
+msgid "The runtime state was updated."
+msgstr "运行状态已更新。"
+
+msgid "Recent events"
+msgstr "最近事件"
+
+msgid "No events have been recorded yet."
+msgstr "暂时没有事件记录。"
+
+msgid "About"
+msgstr "关于"
+
+msgid "Project homepage"
+msgstr "项目主页"
+
+msgid "Configuration was saved, but applying it failed: %s"
+msgstr "配置已保存，但应用失败：%s"

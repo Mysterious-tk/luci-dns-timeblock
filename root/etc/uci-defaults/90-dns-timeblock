@@ -1,0 +1,13 @@
+#!/bin/sh
+
+# Copyright 2026 toktc tk
+# SPDX-License-Identifier: Apache-2.0
+
+if ! uci -q get dns-timeblock.global >/dev/null; then
+	uci set dns-timeblock.global='global'
+	uci set dns-timeblock.global.enabled='1'
+	uci commit dns-timeblock
+fi
+
+/etc/init.d/dns-timeblock enable
+exit 0

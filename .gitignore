@@ -1,0 +1,10 @@
+*.ipk
+*.apk
+SHA256SUMS
+.vscode/
+.idea/
+bin/
+build_dir/
+dl/
+staging_dir/
+tmp/

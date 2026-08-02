@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  static-checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install validation tools
+        run: sudo apt-get update && sudo apt-get install -y gettext
+      - name: Run repository tests
+        run: |
+          chmod +x tests/*.sh
+          ./tests/run.sh
+      - name: Validate translations and LuCI JavaScript syntax
+        run: |
+          msgfmt --check --check-format -o /dev/null po/zh_Hans/dns-timeblock.po
+          { printf '(function() {\n'; cat htdocs/luci-static/resources/view/dns-timeblock/main.js; printf '\n})();\n'; } | node --check
+
+  sdk-build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: openwrt-23.05.5
+            sdk_url: https://downloads.openwrt.org/releases/23.05.5/targets/x86/64/openwrt-sdk-23.05.5-x86-64_gcc-12.3.0_musl.Linux-x86_64.tar.xz
+            sdk_sha256: 9e5b6813a3f810123391f5f3ea10dfd1c14be1a880f410c70ec4424bbd1573d2
+          - name: openwrt-24.10.6
+            sdk_url: https://downloads.openwrt.org/releases/24.10.6/targets/x86/64/openwrt-sdk-24.10.6-x86-64_gcc-13.3.0_musl.Linux-x86_64.tar.zst
+            sdk_sha256: 9e398ea7efc098e4a986f97efff595e32d08c615fe356bcb3d885d7ad3a39ac0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDK host tools
+        run: sudo apt-get update && sudo apt-get install -y rsync zstd
+      - name: Build with verified SDK
+        run: |
+          chmod +x .github/scripts/*.sh
+          .github/scripts/build-sdk.sh \
+            '${{ matrix.sdk_url }}' \
+            '${{ matrix.sdk_sha256 }}' \
+            "$GITHUB_WORKSPACE" \
+            "$RUNNER_TEMP/packages"
+      - name: Verify package architecture
+        run: .github/scripts/check-ipks.sh "$RUNNER_TEMP"/packages/*.ipk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}-packages
+          path: ${{ runner.temp }}/packages/*.ipk
+          if-no-files-found: error

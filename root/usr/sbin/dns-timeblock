@@ -1,0 +1,776 @@
+#!/bin/sh
+
+# Copyright 2026 toktc tk
+# SPDX-License-Identifier: Apache-2.0
+
+. "${DNS_TIMEBLOCK_FUNCTIONS_LIB:-/lib/functions.sh}"
+. "${DNS_TIMEBLOCK_JSHN_LIB:-/usr/share/libubox/jshn.sh}"
+. "${DNS_TIMEBLOCK_COMMON_LIB:-/usr/lib/dns-timeblock/common.sh}"
+
+CONFIG_NAME="dns-timeblock"
+RUNTIME_DIR="${DNS_TIMEBLOCK_RUNTIME_DIR:-/tmp/dns-timeblock}"
+LOCK_DIR="$RUNTIME_DIR/lock"
+OVERRIDE_FILE="$RUNTIME_DIR/overrides"
+STATE_FILE="$RUNTIME_DIR/states"
+TARGET_MANIFEST="$RUNTIME_DIR/targets"
+LAST_ERROR_FILE="$RUNTIME_DIR/last_error"
+LAST_APPLY_FILE="$RUNTIME_DIR/last_apply"
+LAST_RELOAD_FILE="$RUNTIME_DIR/last_reload"
+DNSMASQ_BIN="${DNS_TIMEBLOCK_DNSMASQ_BIN:-/usr/sbin/dnsmasq}"
+DNSMASQ_INIT="${DNS_TIMEBLOCK_DNSMASQ_INIT:-/etc/init.d/dnsmasq}"
+DNSMASQ_PROCESS="${DNS_TIMEBLOCK_DNSMASQ_PROCESS-dnsmasq}"
+MANAGED_FILENAME="dns-timeblock.conf"
+
+LOCK_HELD=0
+JSON_OUTPUT=0
+WORK_DIR=
+NOW_DATE=
+NOW_WEEKDAY=
+NOW_MINUTES=
+GLOBAL_ENABLED=1
+EVAL_INVALID=0
+EVAL_DOMAIN_COUNT=0
+EVAL_RULES_FILE=
+EVAL_STATES_FILE=
+EVAL_DOMAINS_FILE=
+EVAL_MUTATE=0
+INSTANCES_FILE=
+CONFIG_CHANGED=0
+
+dtb_log() {
+	logger -t dns-timeblock "$*"
+}
+
+ensure_runtime_dir() {
+	mkdir -p "$RUNTIME_DIR"
+}
+
+cleanup_work_dir() {
+	case "$WORK_DIR" in
+		"$RUNTIME_DIR"/work.*) [ ! -d "$WORK_DIR" ] || rm -rf "$WORK_DIR" ;;
+		'') ;;
+		*) dtb_log "action=cleanup result=refused path=$WORK_DIR" ;;
+	esac
+	WORK_DIR=
+}
+
+release_lock() {
+	if [ "$LOCK_HELD" -eq 1 ]; then
+		rm -f "$LOCK_DIR/pid"
+		rmdir "$LOCK_DIR" 2>/dev/null || true
+		LOCK_HELD=0
+	fi
+}
+
+cleanup() {
+	cleanup_work_dir
+	release_lock
+}
+
+trap cleanup EXIT INT TERM
+
+acquire_lock() {
+	local attempts=0 lock_pid
+
+	[ "$LOCK_HELD" -eq 0 ] || return 0
+	ensure_runtime_dir
+	while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+		if [ -f "$LOCK_DIR/pid" ]; then
+			lock_pid="$(cat "$LOCK_DIR/pid" 2>/dev/null)"
+			case "$lock_pid" in
+				''|*[!0-9]*) ;;
+				*)
+					if ! kill -0 "$lock_pid" 2>/dev/null; then
+						rm -f "$LOCK_DIR/pid"
+						rmdir "$LOCK_DIR" 2>/dev/null || true
+					fi
+					;;
+			esac
+		fi
+		attempts=$((attempts + 1))
+		[ "$attempts" -lt 10 ] || return 1
+		sleep 1
+	done
+	printf '%s\n' "$$" > "$LOCK_DIR/pid"
+	LOCK_HELD=1
+}
+
+new_work_dir() {
+	cleanup_work_dir
+	ensure_runtime_dir
+	WORK_DIR="$RUNTIME_DIR/work.$$"
+	rm -rf "$WORK_DIR"
+	mkdir -p "$WORK_DIR"
+}
+
+prepare_now() {
+	local hour minute
+
+	if [ -n "${DNS_TIMEBLOCK_NOW_DATE:-}" ] && \
+		[ -n "${DNS_TIMEBLOCK_NOW_WEEKDAY:-}" ] && \
+		[ -n "${DNS_TIMEBLOCK_NOW_TIME:-}" ]; then
+		NOW_DATE="$DNS_TIMEBLOCK_NOW_DATE"
+		NOW_WEEKDAY="$DNS_TIMEBLOCK_NOW_WEEKDAY"
+		hour="${DNS_TIMEBLOCK_NOW_TIME%:*}"
+		minute="${DNS_TIMEBLOCK_NOW_TIME#*:}"
+	else
+		NOW_DATE="$(date '+%Y-%m-%d')"
+		NOW_WEEKDAY="$(date '+%u')"
+		hour="$(date '+%H')"
+		minute="$(date '+%M')"
+	fi
+	hour="${hour#0}"
+	minute="${minute#0}"
+	[ -n "$hour" ] || hour=0
+	[ -n "$minute" ] || minute=0
+	NOW_MINUTES=$((hour * 60 + minute))
+}
+
+write_last_error() {
+	ensure_runtime_dir
+	printf '%s\n' "$1" > "$LAST_ERROR_FILE"
+}
+
+clear_last_error() {
+	rm -f "$LAST_ERROR_FILE"
+}
+
+read_override() {
+	local wanted="$1" section mode baseline created
+
+	OVERRIDE_MODE="auto"
+	OVERRIDE_BASELINE=""
+	OVERRIDE_DATE=""
+	[ -f "$OVERRIDE_FILE" ] || return 0
+
+	while IFS='|' read -r section mode baseline created; do
+		[ "$section" = "$wanted" ] || continue
+		OVERRIDE_MODE="$mode"
+		OVERRIDE_BASELINE="$baseline"
+		OVERRIDE_DATE="$created"
+		return 0
+	done < "$OVERRIDE_FILE"
+}
+
+remove_override() {
+	local wanted="$1" tmp section mode baseline created
+
+	[ -f "$OVERRIDE_FILE" ] || return 0
+	tmp="${OVERRIDE_FILE}.tmp.$$"
+	: > "$tmp"
+	while IFS='|' read -r section mode baseline created; do
+		[ "$section" = "$wanted" ] && continue
+		printf '%s|%s|%s|%s\n' "$section" "$mode" "$baseline" "$created" >> "$tmp"
+	done < "$OVERRIDE_FILE"
+	mv "$tmp" "$OVERRIDE_FILE"
+}
+
+prune_stale_overrides() {
+	local tmp section mode baseline created
+
+	[ -f "$OVERRIDE_FILE" ] || return 0
+	tmp="${OVERRIDE_FILE}.tmp.$$"
+	: > "$tmp"
+	while IFS='|' read -r section mode baseline created; do
+		[ -n "$section" ] || continue
+		grep -q "^${section}|" "$EVAL_RULES_FILE" || continue
+		printf '%s|%s|%s|%s\n' "$section" "$mode" "$baseline" "$created" >> "$tmp"
+	done < "$OVERRIDE_FILE"
+	mv "$tmp" "$OVERRIDE_FILE"
+}
+
+save_override() {
+	local section="$1" mode="$2" baseline="$3" created="$4"
+
+	ensure_runtime_dir
+	remove_override "$section"
+	printf '%s|%s|%s|%s\n' "$section" "$mode" "$baseline" "$created" >> "$OVERRIDE_FILE"
+}
+
+collect_rule_domain() {
+	local normalized
+
+	normalized="$(dtb_normalize_domain "$1")" || {
+		RULE_VALID=0
+		RULE_ERROR="invalid_domain"
+		return 0
+	}
+
+	printf '%s\n' "$normalized" >> "$RULE_DOMAINS_FILE"
+	RULE_DOMAIN_COUNT=$((RULE_DOMAIN_COUNT + 1))
+}
+
+load_rule() {
+	local section="$1" start_minutes end_minutes
+
+	RULE_SECTION="$section"
+	config_get RULE_TYPE "$section" TYPE
+	[ "$RULE_TYPE" = "rule" ] || return 1
+	config_get_bool RULE_ENABLED "$section" enabled 1
+	config_get RULE_NAME "$section" name "$section"
+	config_get RULE_MODE "$section" schedule_type "timed"
+	config_get RULE_WEEKDAYS "$section" weekdays ""
+	config_get RULE_START "$section" start_time ""
+	config_get RULE_END "$section" end_time ""
+	RULE_VALID=1
+	RULE_ERROR=""
+	RULE_SCHEDULED=0
+	RULE_DOMAIN_COUNT=0
+	RULE_DOMAINS_FILE="$WORK_DIR/rule-domains"
+	: > "$RULE_DOMAINS_FILE"
+
+	[ "$RULE_ENABLED" -eq 1 ] || return 0
+
+	dtb_validate_weekdays "$RULE_WEEKDAYS" || {
+		RULE_VALID=0
+		RULE_ERROR="invalid_weekdays"
+	}
+
+	case "$RULE_MODE" in
+		all_day) ;;
+		timed)
+			start_minutes="$(dtb_time_to_minutes "$RULE_START")" || {
+				RULE_VALID=0
+				RULE_ERROR="invalid_time"
+			}
+			end_minutes="$(dtb_time_to_minutes "$RULE_END")" || {
+				RULE_VALID=0
+				RULE_ERROR="invalid_time"
+			}
+			if [ "$RULE_VALID" -eq 1 ] && [ "$start_minutes" -eq "$end_minutes" ]; then
+				RULE_VALID=0
+				RULE_ERROR="equal_time"
+			fi
+			;;
+		*)
+			RULE_VALID=0
+			RULE_ERROR="invalid_schedule_type"
+			;;
+	esac
+
+	config_list_foreach "$section" domain collect_rule_domain
+	if [ "$RULE_DOMAIN_COUNT" -eq 0 ] && [ -z "$RULE_ERROR" ]; then
+		RULE_VALID=0
+		RULE_ERROR="empty_domains"
+	fi
+
+	[ "$RULE_VALID" -eq 1 ] || return 0
+	RULE_SCHEDULED="$(dtb_schedule_active \
+		"$RULE_MODE" "$RULE_WEEKDAYS" "$RULE_START" "$RULE_END" \
+		"$NOW_WEEKDAY" "$NOW_MINUTES")" || {
+		RULE_VALID=0
+		RULE_ERROR="invalid_schedule"
+		RULE_SCHEDULED=0
+	}
+}
+
+evaluate_rule() {
+	local section="$1" effective override expired=0
+
+	load_rule "$section" || return 0
+	effective="$RULE_SCHEDULED"
+	override="auto"
+
+	if [ "$RULE_ENABLED" -eq 0 ]; then
+		[ "$EVAL_MUTATE" -eq 0 ] || remove_override "$section"
+		effective=0
+	elif [ "$RULE_VALID" -eq 0 ]; then
+		EVAL_INVALID=$((EVAL_INVALID + 1))
+		[ "$EVAL_MUTATE" -eq 0 ] || remove_override "$section"
+		effective=0
+	else
+		read_override "$section"
+		override="$OVERRIDE_MODE"
+		if [ "$override" != "auto" ]; then
+			if ! dtb_override_active "$RULE_MODE" "$OVERRIDE_DATE" "$NOW_DATE" \
+				"$OVERRIDE_BASELINE" "$RULE_SCHEDULED"; then
+				expired=1
+			fi
+
+			if [ "$expired" -eq 1 ]; then
+				override="auto"
+				[ "$EVAL_MUTATE" -eq 0 ] || remove_override "$section"
+			elif [ "$override" = "block" ]; then
+				effective=1
+			elif [ "$override" = "allow" ]; then
+				effective=0
+			else
+				override="auto"
+				[ "$EVAL_MUTATE" -eq 0 ] || remove_override "$section"
+			fi
+		fi
+	fi
+
+	[ "$GLOBAL_ENABLED" -eq 1 ] || effective=0
+	if [ "$RULE_VALID" -eq 1 ] && [ "$effective" -eq 1 ]; then
+		cat "$RULE_DOMAINS_FILE" >> "$EVAL_DOMAINS_FILE"
+	fi
+
+	printf '%s|%s|%s|%s|%s|%s|%s|%s\n' \
+		"$section" "$RULE_SCHEDULED" "$effective" "$override" \
+		"$RULE_VALID" "$RULE_ERROR" "$RULE_MODE" "$RULE_ENABLED" \
+		>> "$EVAL_RULES_FILE"
+	printf '%s|%s\n' "$section" "$effective" >> "$EVAL_STATES_FILE"
+}
+
+evaluate_rules() {
+	local sorted_domains
+
+	EVAL_MUTATE="${1:-0}"
+	EVAL_INVALID=0
+	EVAL_RULES_FILE="$WORK_DIR/rules"
+	EVAL_STATES_FILE="$WORK_DIR/states"
+	EVAL_DOMAINS_FILE="$WORK_DIR/domains"
+	: > "$EVAL_RULES_FILE"
+	: > "$EVAL_STATES_FILE"
+	: > "$EVAL_DOMAINS_FILE"
+
+	prepare_now
+	config_load "$CONFIG_NAME"
+	config_get_bool GLOBAL_ENABLED global enabled 1
+	if [ "$GLOBAL_ENABLED" -eq 0 ] && [ "$EVAL_MUTATE" -eq 1 ]; then
+		rm -f "$OVERRIDE_FILE"
+	fi
+	config_foreach evaluate_rule rule
+	[ "$EVAL_MUTATE" -eq 0 ] || prune_stale_overrides
+
+	sorted_domains="$WORK_DIR/domains.sorted"
+	dtb_compact_domains "$EVAL_DOMAINS_FILE" "$sorted_domains"
+	mv "$sorted_domains" "$EVAL_DOMAINS_FILE"
+	EVAL_DOMAIN_COUNT="$(wc -l < "$EVAL_DOMAINS_FILE" | tr -d ' ')"
+}
+
+collect_dnsmasq_instance() {
+	local section="$1" disabled confdir
+
+	config_get_bool disabled "$section" disabled 0
+	[ "$disabled" -eq 0 ] || return 0
+	config_get confdir "$section" confdir "/tmp/dnsmasq.${section}.d"
+	confdir="${confdir%%,*}"
+
+	case "$confdir" in
+		/|*'|'*|*/../*|*/..|*[[:cntrl:]]*) return 0 ;;
+		/*) ;;
+		*) return 0 ;;
+	esac
+
+	printf '%s|%s\n' "$section" "$confdir" >> "$INSTANCES_FILE"
+}
+
+refresh_instances() {
+	INSTANCES_FILE="$WORK_DIR/instances"
+	: > "$INSTANCES_FILE"
+	config_load dhcp
+	config_foreach collect_dnsmasq_instance dnsmasq
+	[ -s "$INSTANCES_FILE" ]
+}
+
+build_candidate() {
+	local candidate="$WORK_DIR/$MANAGED_FILENAME" domain
+
+	{
+		printf '%s\n' '# Generated by luci-dns-timeblock. Do not edit.'
+		while IFS= read -r domain; do
+			[ -n "$domain" ] && printf 'address=/%s/\n' "$domain"
+		done < "$EVAL_DOMAINS_FILE"
+	} > "$candidate"
+	printf '%s\n' "$candidate"
+}
+
+validate_candidate() {
+	local candidate="$1"
+
+	[ -x "$DNSMASQ_BIN" ] || return 1
+	"$DNSMASQ_BIN" --test --conf-file="$candidate" > "$WORK_DIR/dnsmasq-test.log" 2>&1
+}
+
+backup_target() {
+	local target="$1" index had_old=0
+
+	ACTION_INDEX=$((ACTION_INDEX + 1))
+	index="$ACTION_INDEX"
+	if [ -f "$target" ]; then
+		had_old=1
+		cp -p "$target" "$WORK_DIR/backup.$index" || return 1
+	fi
+	printf '%s|%s|%s\n' "$index" "$had_old" "$target" >> "$ACTIONS_FILE"
+}
+
+install_candidate_at() {
+	local candidate="$1" target="$2" tmp
+
+	if [ -f "$target" ] && cmp -s "$candidate" "$target"; then
+		return 0
+	fi
+	backup_target "$target" || return 1
+	mkdir -p "$(dirname "$target")" || return 1
+	tmp="${target}.tmp.$$"
+	cp "$candidate" "$tmp" || return 1
+	chmod 0644 "$tmp"
+	mv "$tmp" "$target" || return 1
+	CONFIG_CHANGED=1
+}
+
+remove_managed_target() {
+	local target="$1"
+
+	[ -f "$target" ] || return 0
+	backup_target "$target" || return 1
+	rm -f "$target" || return 1
+	CONFIG_CHANGED=1
+}
+
+rollback_targets() {
+	local index had_old target
+
+	[ -f "$ACTIONS_FILE" ] || return 0
+	while IFS='|' read -r index had_old target; do
+		if [ "$had_old" -eq 1 ]; then
+			cp -p "$WORK_DIR/backup.$index" "$target"
+		else
+			rm -f "$target"
+		fi
+	done < "$ACTIONS_FILE"
+}
+
+reload_dnsmasq() {
+	local attempt
+
+	[ -x "$DNSMASQ_INIT" ] || return 1
+	# SIGHUP/reload does not make dnsmasq reread files newly added to confdir.
+	# A service restart is required for managed file additions and removals.
+	"$DNSMASQ_INIT" restart > "$WORK_DIR/dnsmasq-reload.log" 2>&1 || return 1
+	[ -n "$DNSMASQ_PROCESS" ] || return 0
+
+	# procd restarts asynchronously on some iStoreOS builds. Do not report a
+	# successful apply while the router DNS listener is still unavailable.
+	attempt=0
+	while [ "$attempt" -lt 15 ]; do
+		if pidof "$DNSMASQ_PROCESS" >/dev/null 2>&1; then
+			sleep 1
+			pidof "$DNSMASQ_PROCESS" >/dev/null 2>&1 && return 0
+		fi
+		attempt=$((attempt + 1))
+		sleep 1
+	done
+	return 1
+}
+
+apply_managed_config() {
+	local candidate="$1" install_active="$2" section confdir target old_target
+
+	ACTIONS_FILE="$WORK_DIR/actions"
+	CURRENT_TARGETS_FILE="$WORK_DIR/current-targets"
+	ACTION_INDEX=0
+	CONFIG_CHANGED=0
+	: > "$ACTIONS_FILE"
+	: > "$CURRENT_TARGETS_FILE"
+
+	if ! refresh_instances; then
+		[ "$install_active" -eq 0 ] || return 2
+	fi
+
+	while IFS='|' read -r section confdir; do
+		[ -n "$confdir" ] || continue
+		target="$confdir/$MANAGED_FILENAME"
+		printf '%s\n' "$target" >> "$CURRENT_TARGETS_FILE"
+		if [ "$install_active" -eq 1 ]; then
+			install_candidate_at "$candidate" "$target" || {
+				rollback_targets
+				return 3
+			}
+		else
+			remove_managed_target "$target" || {
+				rollback_targets
+				return 3
+			}
+		fi
+	done < "$INSTANCES_FILE"
+
+	if [ -f "$TARGET_MANIFEST" ]; then
+		while IFS= read -r old_target; do
+			[ -n "$old_target" ] || continue
+			grep -Fxq "$old_target" "$CURRENT_TARGETS_FILE" && continue
+			remove_managed_target "$old_target" || {
+				rollback_targets
+				return 3
+			}
+		done < "$TARGET_MANIFEST"
+	fi
+
+	if [ "$CONFIG_CHANGED" -eq 1 ] && ! reload_dnsmasq; then
+		rollback_targets
+		reload_dnsmasq >/dev/null 2>&1 || true
+		return 4
+	fi
+
+	cp "$CURRENT_TARGETS_FILE" "$TARGET_MANIFEST"
+	return 0
+}
+
+lookup_state() {
+	local file="$1" wanted="$2" section state
+
+	[ -f "$file" ] || {
+		printf '0\n'
+		return 0
+	}
+	while IFS='|' read -r section state; do
+		[ "$section" = "$wanted" ] || continue
+		printf '%s\n' "$state"
+		return 0
+	done < "$file"
+	printf '0\n'
+}
+
+log_state_transitions() {
+	local section state previous
+
+	while IFS='|' read -r section state; do
+		previous="$(lookup_state "$STATE_FILE" "$section")"
+		[ "$previous" = "$state" ] && continue
+		if [ "$state" -eq 1 ]; then
+			dtb_log "rule=$section action=blocked source=schedule"
+		else
+			dtb_log "rule=$section action=allowed source=schedule"
+		fi
+	done < "$EVAL_STATES_FILE"
+
+	[ -f "$STATE_FILE" ] || return 0
+	while IFS='|' read -r section state; do
+		[ "$state" -eq 1 ] || continue
+		awk -F '|' -v wanted="$section" '$1 == wanted { found = 1 } END { exit !found }' \
+			"$EVAL_STATES_FILE" && continue
+		dtb_log "rule=$section action=allowed source=removed"
+	done < "$STATE_FILE"
+}
+
+do_apply() {
+	local candidate rc install_active=0
+
+	acquire_lock || {
+		write_last_error "lock_timeout"
+		return 1
+	}
+	new_work_dir
+	evaluate_rules 1
+
+	if [ "$GLOBAL_ENABLED" -eq 1 ] && [ "$EVAL_INVALID" -gt 0 ]; then
+		write_last_error "invalid_rules"
+		dtb_log "action=apply result=failed error=invalid_rules"
+		return 1
+	fi
+
+	candidate="$(build_candidate)"
+	if [ "$GLOBAL_ENABLED" -eq 1 ] && [ "$EVAL_DOMAIN_COUNT" -gt 0 ]; then
+		validate_candidate "$candidate" || {
+			write_last_error "dnsmasq_test_failed"
+			dtb_log "action=apply result=failed error=dnsmasq_test_failed"
+			return 1
+		}
+		install_active=1
+	fi
+
+	apply_managed_config "$candidate" "$install_active"
+	rc=$?
+	case "$rc" in
+		0) ;;
+		2) write_last_error "no_dnsmasq_instance" ;;
+		3) write_last_error "config_update_failed" ;;
+		4) write_last_error "dnsmasq_reload_failed" ;;
+		*) write_last_error "apply_failed" ;;
+	esac
+	if [ "$rc" -ne 0 ]; then
+		dtb_log "action=apply result=failed error=$(cat "$LAST_ERROR_FILE")"
+		return 1
+	fi
+
+	log_state_transitions
+	cp "$EVAL_STATES_FILE" "$STATE_FILE"
+	date '+%s' > "$LAST_APPLY_FILE"
+	if [ "$CONFIG_CHANGED" -eq 1 ]; then
+		date '+%s' > "$LAST_RELOAD_FILE"
+		dtb_log "action=dnsmasq_reload result=success domains=$EVAL_DOMAIN_COUNT"
+	fi
+	clear_last_error
+	return 0
+}
+
+rule_error_message() {
+	case "$1" in
+		invalid_weekdays) printf 'invalid_weekdays' ;;
+		invalid_time) printf 'invalid_time' ;;
+		equal_time) printf 'equal_time' ;;
+		invalid_schedule_type) printf 'invalid_schedule_type' ;;
+		invalid_schedule) printf 'invalid_schedule' ;;
+		empty_domains) printf 'empty_domains' ;;
+		invalid_domain) printf 'invalid_domain' ;;
+		*) printf '%s' "$1" ;;
+	esac
+}
+
+status_json() {
+	local section scheduled effective override valid error mode enabled name
+	local last_error="" status_error="" last_apply=0 last_reload=0
+	local instance confdir overall_ok=1 instances_available=0
+
+	new_work_dir
+	evaluate_rules 0
+	[ -f "$LAST_ERROR_FILE" ] && last_error="$(cat "$LAST_ERROR_FILE")"
+	[ -f "$LAST_APPLY_FILE" ] && last_apply="$(cat "$LAST_APPLY_FILE")"
+	[ -f "$LAST_RELOAD_FILE" ] && last_reload="$(cat "$LAST_RELOAD_FILE")"
+	status_error="$last_error"
+	[ "$EVAL_INVALID" -eq 0 ] || overall_ok=0
+	[ -z "$last_error" ] || overall_ok=0
+	if refresh_instances; then
+		instances_available=1
+	elif [ "$GLOBAL_ENABLED" -eq 1 ] && [ "$EVAL_DOMAIN_COUNT" -gt 0 ]; then
+		overall_ok=0
+		[ -n "$status_error" ] || status_error="no_dnsmasq_instance"
+	fi
+
+	json_init
+	json_add_boolean ok "$overall_ok"
+	json_add_boolean enabled "$GLOBAL_ENABLED"
+	json_add_int active_domain_count "$EVAL_DOMAIN_COUNT"
+	json_add_int last_apply "$last_apply"
+	json_add_int last_reload "$last_reload"
+	json_add_string error "$status_error"
+	json_add_string current_date "$NOW_DATE"
+	json_add_int current_weekday "$NOW_WEEKDAY"
+
+	config_load "$CONFIG_NAME"
+	json_add_array rules
+	while IFS='|' read -r section scheduled effective override valid error mode enabled; do
+		config_get name "$section" name "$section"
+		json_add_object ""
+		json_add_string id "$section"
+		json_add_string name "$name"
+		json_add_boolean enabled "$enabled"
+		json_add_boolean valid "$valid"
+		json_add_boolean scheduled_active "$scheduled"
+		json_add_boolean effective_active "$effective"
+		json_add_string override "$override"
+		json_add_string schedule_type "$mode"
+		json_add_string error "$(rule_error_message "$error")"
+		json_close_object
+	done < "$EVAL_RULES_FILE"
+	json_close_array
+
+	json_add_array dnsmasq_instances
+	if [ "$instances_available" -eq 1 ]; then
+		while IFS='|' read -r instance confdir; do
+			json_add_object ""
+			json_add_string id "$instance"
+			json_add_string confdir "$confdir"
+			json_close_object
+		done < "$INSTANCES_FILE"
+	fi
+	json_close_array
+	json_dump
+}
+
+set_rule_override() {
+	local section="$1" mode="$2" rc
+
+	case "$section" in ''|*[!A-Za-z0-9_]*) write_last_error "invalid_section"; return 1 ;; esac
+	case "$mode" in block|allow|auto) ;; *) write_last_error "invalid_override"; return 1 ;; esac
+
+	acquire_lock || {
+		write_last_error "lock_timeout"
+		return 1
+	}
+	new_work_dir
+	prepare_now
+	config_load "$CONFIG_NAME"
+	RULE_TYPE=
+	config_get RULE_TYPE "$section" TYPE
+	[ "$RULE_TYPE" = "rule" ] || {
+		write_last_error "rule_not_found"
+		return 1
+	}
+
+	if [ "$mode" = "auto" ]; then
+		remove_override "$section"
+	else
+		load_rule "$section"
+		[ "$RULE_ENABLED" -eq 1 ] && [ "$RULE_VALID" -eq 1 ] || {
+			write_last_error "invalid_rule"
+			return 1
+		}
+		save_override "$section" "$mode" "$RULE_SCHEDULED" "$NOW_DATE"
+	fi
+	dtb_log "rule=$section action=override mode=$mode"
+
+	do_apply
+	rc=$?
+	return "$rc"
+}
+
+do_clear() {
+	local candidate rc
+
+	acquire_lock || return 1
+	new_work_dir
+	EVAL_DOMAINS_FILE="$WORK_DIR/domains"
+	: > "$EVAL_DOMAINS_FILE"
+	candidate="$(build_candidate)"
+	rm -f "$OVERRIDE_FILE"
+	apply_managed_config "$candidate" 0
+	rc=$?
+	if [ "$rc" -eq 0 ]; then
+		: > "$STATE_FILE"
+		clear_last_error
+	else
+		write_last_error "clear_failed"
+	fi
+	return "$rc"
+}
+
+usage() {
+	cat <<'EOF'
+Usage: dns-timeblock <command>
+
+Commands:
+  apply [--json]
+  status --json
+  override <section> block|allow|auto [--json]
+  clear [--json]
+EOF
+}
+
+for argument in "$@"; do
+	[ "$argument" = "--json" ] && JSON_OUTPUT=1
+done
+
+command="$1"
+case "$command" in
+	apply)
+		do_apply
+		rc=$?
+		release_lock
+		[ "$JSON_OUTPUT" -eq 0 ] || status_json
+		exit "$rc"
+		;;
+	status)
+		status_json
+		;;
+	override)
+		set_rule_override "$2" "$3"
+		rc=$?
+		release_lock
+		[ "$JSON_OUTPUT" -eq 0 ] || status_json
+		exit "$rc"
+		;;
+	clear)
+		do_clear
+		rc=$?
+		release_lock
+		[ "$JSON_OUTPUT" -eq 0 ] || status_json
+		exit "$rc"
+		;;
+	*)
+		usage >&2
+		exit 2
+		;;
+esac

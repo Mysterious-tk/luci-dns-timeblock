@@ -1,0 +1,51 @@
+#!/bin/sh /etc/rc.common
+
+# Copyright 2026 toktc tk
+# SPDX-License-Identifier: Apache-2.0
+
+START=25
+STOP=89
+
+SERVICE=/usr/sbin/dns-timeblock
+CRONTAB=/etc/crontabs/root
+BEGIN_MARKER='# BEGIN dns-timeblock'
+END_MARKER='# END dns-timeblock'
+
+remove_cron_entry() {
+	local tmp
+
+	[ -f "$CRONTAB" ] || return 0
+	tmp="${CRONTAB}.dns-timeblock.$$"
+	awk -v begin="$BEGIN_MARKER" -v end="$END_MARKER" '
+		$0 == begin { skip = 1; next }
+		$0 == end   { skip = 0; next }
+		!skip       { print }
+	' "$CRONTAB" > "$tmp" && mv "$tmp" "$CRONTAB"
+}
+
+install_cron_entry() {
+	mkdir -p "$(dirname "$CRONTAB")"
+	touch "$CRONTAB"
+	remove_cron_entry
+	{
+		printf '%s\n' "$BEGIN_MARKER"
+		printf '%s\n' '* * * * * /usr/sbin/dns-timeblock apply >/dev/null 2>&1'
+		printf '%s\n' "$END_MARKER"
+	} >> "$CRONTAB"
+	/etc/init.d/cron restart >/dev/null 2>&1 || true
+}
+
+start() {
+	install_cron_entry
+	"$SERVICE" apply >/dev/null 2>&1 || true
+}
+
+stop() {
+	remove_cron_entry
+	/etc/init.d/cron restart >/dev/null 2>&1 || true
+	"$SERVICE" clear >/dev/null 2>&1 || true
+}
+
+reload() {
+	"$SERVICE" apply >/dev/null 2>&1
+}

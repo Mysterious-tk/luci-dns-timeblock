@@ -93,7 +93,7 @@ msgstr ""
 msgid "For an overnight range, the early-morning portion belongs to the selected start day."
 msgstr ""
 
-msgid "One domain per entry. A parent domain also blocks all of its subdomains. URLs and IP addresses are not accepted."
+msgid "Enter a domain and press Enter or + to add it. A parent domain also blocks all of its subdomains. URLs and IP addresses are not accepted."
 msgstr ""
 
 msgid "Health"

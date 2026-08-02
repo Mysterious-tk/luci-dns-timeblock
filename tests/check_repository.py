@@ -44,6 +44,22 @@ missing = sorted(msgids - translated)
 check(not missing, "missing Simplified Chinese translations: " + ", ".join(missing))
 missing_template = sorted(msgids - templated)
 check(not missing_template, "missing translation template entries: " + ", ".join(missing_template))
+check(
+    js.count("o.onclick = L.bind(function(ev, sectionId)") == 3,
+    "runtime action buttons must receive the LuCI click event before the section ID",
+)
+check(
+    "rpc.getStatusText(result)" in js,
+    "numeric ubus failures must be rendered as meaningful error messages",
+)
+check(
+    "o.optional = true;" in js and "o.cfgvalue = runtimeButtonValue;" in js,
+    "domain lists must permit their trailing editor and new rules must hide runtime actions",
+)
+check(
+    js.count("o.write = function() {};") == 3,
+    "runtime action buttons must not persist synthetic UCI options",
+)
 
 makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
 for token in [

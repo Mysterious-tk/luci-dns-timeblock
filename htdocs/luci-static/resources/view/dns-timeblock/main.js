@@ -40,6 +40,11 @@ function normalizeDomain(value) {
 }
 
 function validateDomain(sectionId, value) {
+	// DynamicList always renders one empty trailing input for adding another
+	// item. The option's rmempty setting validates the list itself.
+	if (value == null || String(value).trim() === '')
+		return true;
+
 	const domain = normalizeDomain(value);
 	const labels = domain.split('.');
 
@@ -68,6 +73,17 @@ function statusErrorText(code) {
 	};
 
 	return messages[code] || code || '';
+}
+
+function rpcErrorText(result) {
+	if (typeof(result) === 'number')
+		return rpc.getStatusText(result);
+
+	return result?.error || result?.message || _('Unknown error');
+}
+
+function runtimeButtonValue(sectionId) {
+	return /^new[0-9a-f]+$/i.test(sectionId) ? false : '';
 }
 
 return view.extend({
@@ -150,13 +166,17 @@ return view.extend({
 		return callSetOverride(sectionId, mode).then((status) => {
 			if (!status?.ok) {
 				ui.addNotification(null, E('p', {}, [
-					_('The operation failed: %s').format(status?.error || _('Unknown error')),
+					_('The operation failed: %s').format(rpcErrorText(status)),
 				]), 'error');
 				return;
 			}
 
 			ui.addNotification(null, E('p', {}, [ _('The runtime state was updated.') ]), 'info');
 			window.setTimeout(() => window.location.reload(), 250);
+		}).catch((error) => {
+			ui.addNotification(null, E('p', {}, [
+				_('The operation failed: %s').format(rpcErrorText(error)),
+			]), 'error');
 		});
 	},
 
@@ -249,7 +269,8 @@ return view.extend({
 	};
 
 		o = s.option(form.DynamicList, 'domain', _('Domains'),
-			_('One domain per entry. A parent domain also blocks all of its subdomains. URLs and IP addresses are not accepted.'));
+			_('Enter a domain and press Enter or + to add it. A parent domain also blocks all of its subdomains. URLs and IP addresses are not accepted.'));
+		o.optional = true;
 		o.rmempty = false;
 		o.modalonly = true;
 		o.validate = validateDomain;
@@ -257,24 +278,36 @@ return view.extend({
 		o = s.option(form.DummyValue, '_runtime', _('Status'));
 		o.rawhtml = true;
 		o.cfgvalue = L.bind(function(sectionId) {
+			if (/^new[0-9a-f]+$/i.test(sectionId))
+				return E('span', {}, [ '—' ]);
+
 			return this.renderRuleState(sectionId);
 		}, this);
 
 		o = s.option(form.Button, '_block_now', _('Block now'));
 		o.inputstyle = 'apply';
-		o.onclick = L.bind(function(sectionId) {
+		o.cfgvalue = runtimeButtonValue;
+		o.write = function() {};
+		o.remove = function() {};
+		o.onclick = L.bind(function(ev, sectionId) {
 			return this.runOverride(sectionId, 'block');
 		}, this);
 
 		o = s.option(form.Button, '_allow_now', _('Allow now'));
 		o.inputstyle = 'reset';
-		o.onclick = L.bind(function(sectionId) {
+		o.cfgvalue = runtimeButtonValue;
+		o.write = function() {};
+		o.remove = function() {};
+		o.onclick = L.bind(function(ev, sectionId) {
 			return this.runOverride(sectionId, 'allow');
 		}, this);
 
 		o = s.option(form.Button, '_automatic', _('Automatic'));
 		o.inputstyle = 'neutral';
-		o.onclick = L.bind(function(sectionId) {
+		o.cfgvalue = runtimeButtonValue;
+		o.write = function() {};
+		o.remove = function() {};
+		o.onclick = L.bind(function(ev, sectionId) {
 			return this.runOverride(sectionId, 'auto');
 		}, this);
 

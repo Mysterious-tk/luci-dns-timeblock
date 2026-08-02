@@ -42,6 +42,7 @@ assert_fails 'empty weekday list is invalid' dtb_schedule_active timed '' 20:00 
 assert_fails 'equal timed boundaries are invalid' dtb_schedule_active timed '1' 20:00 20:00 1 1200
 
 assert_equal example.com "$(dtb_normalize_domain '  *.Example.COM.  ')" 'domain normalization'
+assert_equal baidu.com "$(dtb_normalize_domain 'baidu.com')" 'common domain is accepted'
 assert_equal xn--bcher-kva.example "$(dtb_normalize_domain 'XN--BCHER-KVA.EXAMPLE')" 'punycode domain'
 assert_fails 'URL is rejected' dtb_normalize_domain 'https://example.com/path'
 assert_fails 'IPv4 is rejected' dtb_normalize_domain '192.168.1.1'

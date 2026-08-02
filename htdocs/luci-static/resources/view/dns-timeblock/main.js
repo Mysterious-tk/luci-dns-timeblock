@@ -75,6 +75,69 @@ function validateDomain(sectionId, value) {
 	return true;
 }
 
+function renderDomainWidget(sectionId, optionIndex, cfgvalue) {
+	const widget = form.DynamicList.prototype.renderWidget.call(
+		this, sectionId, optionIndex, cfgvalue);
+	const input = widget.querySelector('.add-item input[type="text"]');
+	const addButton = widget.querySelector('.cbi-button-add');
+
+	if (!input || !addButton)
+		return widget;
+
+	const addPendingDomain = function() {
+		if (!input.value.trim())
+			return;
+
+		// Validate on mobile keyboards which may not emit a useful keyup event.
+		input.blur();
+		if (validateDomain(sectionId, input.value) !== true) {
+			input.focus();
+			return;
+		}
+
+		input.value = normalizeDomain(input.value);
+		addButton.click();
+		input.focus();
+	};
+
+	// LuCI's DynamicList currently checks only keyCode 13. Some mobile
+	// keyboards report key="Enter" with keyCode 0, so their Done/Confirm key
+	// otherwise appears to do nothing. Handle both modern key events and the
+	// corresponding beforeinput action here.
+	input.addEventListener('keydown', function(event) {
+		if (event.key === 'Enter' || event.keyCode === 13) {
+			event.preventDefault();
+			event.stopPropagation();
+			addPendingDomain();
+		}
+	});
+	input.addEventListener('beforeinput', function(event) {
+		if (event.inputType === 'insertLineBreak' ||
+		    event.inputType === 'insertParagraph') {
+			event.preventDefault();
+			addPendingDomain();
+		}
+	});
+
+	return widget;
+}
+
+function applyRuleOnModalSave(section, viewInstance) {
+	const handleModalSave = section.handleModalSave;
+
+	section.handleModalSave = function(modalMap, event) {
+		return Promise.resolve(handleModalSave.call(this, modalMap, event))
+			.then(() => {
+				// LuCI keeps the modal open when validation fails. Only apply
+				// after a successful modal save has closed it.
+				if (this.getActiveModalMap())
+					return;
+
+				return viewInstance.handleSaveApply(event, '0');
+			});
+	};
+}
+
 function statusErrorText(code) {
 	const messages = {
 		invalid_weekdays: _('Select at least one valid weekday.'),
@@ -218,12 +281,14 @@ return view.extend({
 		o.default = '1';
 		o.rmempty = false;
 
-		s = m.section(form.GridSection, 'rule', _('Blocking rules'));
+		s = m.section(form.GridSection, 'rule', _('Blocking rules'),
+			_('Saving a rule applies it immediately.'));
 		s.anonymous = true;
 		s.addremove = true;
 		s.sortable = true;
 		s.nodescriptions = true;
 		s.addbtntitle = _('Add blocking rule');
+		applyRuleOnModalSave(s, this);
 
 		o = s.option(form.Flag, 'enabled', _('Enabled'));
 		o.default = '1';
@@ -303,6 +368,7 @@ return view.extend({
 		o.rmempty = false;
 		o.modalonly = true;
 		o.validate = validateDomain;
+		o.renderWidget = renderDomainWidget;
 
 		o = s.option(form.DummyValue, '_runtime', _('Status'));
 		o.rawhtml = true;

@@ -57,6 +57,18 @@ check(
     "domain lists must permit their trailing editor and new rules must hide runtime actions",
 )
 check(
+    "o.renderWidget = renderDomainWidget;" in js
+    and "event.key === 'Enter'" in js
+    and "event.inputType === 'insertLineBreak'" in js,
+    "domain lists must accept mobile keyboard Enter/Confirm events",
+)
+check(
+    "applyRuleOnModalSave(s, this);" in js
+    and "viewInstance.handleSaveApply(event, '0')" in js
+    and "this.getActiveModalMap()" in js,
+    "successfully saving a rule modal must save and apply its UCI changes",
+)
+check(
     js.count("o.write = function() {};") == 3,
     "runtime action buttons must not persist synthetic UCI options",
 )

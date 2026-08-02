@@ -24,6 +24,9 @@ msgstr "启用 DNS 定时屏蔽"
 msgid "Blocking rules"
 msgstr "屏蔽规则"
 
+msgid "Saving a rule applies it immediately."
+msgstr "保存规则后会立即应用并生效。"
+
 msgid "Add blocking rule"
 msgstr "添加屏蔽规则"
 

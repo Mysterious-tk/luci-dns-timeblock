@@ -18,6 +18,9 @@ msgstr ""
 msgid "Blocking rules"
 msgstr ""
 
+msgid "Saving a rule applies it immediately."
+msgstr ""
+
 msgid "Add blocking rule"
 msgstr ""
 

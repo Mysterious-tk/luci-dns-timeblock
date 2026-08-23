@@ -317,11 +317,12 @@ return view.extend({
 		o.rmempty = false;
 		o.modalonly = true;
 		// GridSection renders modal-only options in a cloned Map. Read the
-		// canonical UCI cache explicitly so a missing value in the clone cannot
-		// make the widget display its all-days default over the saved selection.
+		// canonical UCI cache explicitly so the clone sees saved selections.
+		// Keep a missing value as null: MultiValue will still render its default,
+		// while LuCI's change detection will persist that default on modal save.
 		o.cfgvalue = function(sectionId) {
 			const value = uci.get('dns-timeblock', sectionId, 'weekdays');
-			return value == null ? this.default.slice() : normalizeWeekdays(value);
+			return value == null ? null : normalizeWeekdays(value);
 		};
 		o.write = function(sectionId, value) {
 			return this.map.data.set(

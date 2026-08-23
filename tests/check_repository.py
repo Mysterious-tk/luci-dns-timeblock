@@ -75,8 +75,8 @@ check(
 check(
     "o.default = ALL_WEEKDAYS.slice();" in js
     and "uci.get('dns-timeblock', sectionId, 'weekdays')" in js
-    and "normalizeWeekdays(value)" in js,
-    "weekday selections must round-trip through the canonical UCI cache",
+    and "return value == null ? null : normalizeWeekdays(value);" in js,
+    "weekday selections and missing defaults must round-trip through the canonical UCI cache",
 )
 
 makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
